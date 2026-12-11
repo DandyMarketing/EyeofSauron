@@ -1287,6 +1287,14 @@ references, what to avoid; not blocking -- "designer to propose" is an answer).
 The Instagram story is written 1080 x 1920: the old form said 1920 x 1080,
 which is landscape.
 
+**Query hands Monday requests to Plan** (issue 8c15816b, Salvin, 10 Dec
+2026). Asked to put four Firangi activations on Monday, Query said it had "no
+connection to Monday.com at all" and wrote a CSV to import by hand -- true of
+Query, false of Sauron, and nothing in Query's prompt mentioned Plan. The
+prompt now says Query cannot write but PLAN sends events to Monday, one event
+per plan, and gives a link per event, `/plan.html?q=...`, which Plan prefills
+and never sends (the same rule as Query's own `?q=`). A test holds the rule.
+
 **Not built:** reading Done / Stuck back into the brief.
 
 ### The look: warm light, Inter, settled 13 Oct 2026

@@ -628,6 +628,21 @@ let sidebar = null;
   if (!meRes.ok) { window.location.href = '/login.html'; return; }
   const me = await meRes.json();
   window.setNavOwner(!!me.isOwner, true);
+  /**
+   * An event handed over from Query as ?q= (issue 8c15816b, 10 Dec 2026: Query
+   * now sends "put this on Monday" here, where it can be done). PREFILLED,
+   * NEVER SENT, the same rule as Query's own ?q=: the person reads it and
+   * presses Send. Removed from the address bar so a refresh does not refill a
+   * box they have cleared. window.history: this script's `let history` is the
+   * plan's conversation.
+   */
+  const handoff = new URLSearchParams(window.location.search).get('q');
+  if (handoff) {
+    input.value = handoff.slice(0, 2000);
+    input.dispatchEvent(new Event('input'));   // the box grows to fit
+    input.focus();
+    window.history.replaceState(null, '', window.location.pathname);
+  }
   // Documents attached to this plan (Khai, 13 Nov 2026).
   import('/attachments.js').then(m => {
     attach = m.createAttachments({

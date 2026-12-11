@@ -230,3 +230,13 @@ test('every answer is written in plain words and short sentences', () => {
   assert.match(SYSTEM_PROMPT_BASE, /about fifteen words at most/);
   assert.match(SYSTEM_PROMPT_BASE, /No figures of speech/);
 });
+
+test('Query sends "put it on Monday" to Plan, never denies Sauron has Monday', () => {
+  // Issue 8c15816b (10 Dec 2026): Query told a manager it had "no connection
+  // to Monday.com at all" and wrote her a CSV to import by hand, while Plan
+  // sends events to Monday. The rule must name Plan, the link that hands the
+  // request over, and the one-event-per-plan shape.
+  assert.match(SYSTEM_PROMPT_BASE, /Never say Sauron has no Monday connection/);
+  assert.match(SYSTEM_PROMPT_BASE, /\/plan\.html\?q=/);
+  assert.match(SYSTEM_PROMPT_BASE, /One event per plan/);
+});
