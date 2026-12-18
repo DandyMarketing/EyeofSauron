@@ -1295,6 +1295,28 @@ prompt now says Query cannot write but PLAN sends events to Monday, one event
 per plan, and gives a link per event, `/plan.html?q=...`, which Plan prefills
 and never sends (the same rule as Query's own `?q=`). A test holds the rule.
 
+**A brief's tasks can be changed, before and after Create** (Khai, 18 Dec
+2026: "allow people after the brief is created to adjust the brief such as
+change assigned"). Decided with Khai: wording, who and when; before Create on
+the draft, after it on the saved event; the person chosen from MONDAY'S OWN
+PEOPLE (`/api/monday/people`, cached 10 minutes), so a send never meets a
+name it cannot match -- a typed name not on the list is refused and put back,
+a different capitalisation is corrected to Monday's spelling, and only when
+Monday's list cannot be read is any name accepted, with a note saying so.
+One module, `public/task-edit.js`, for both. On the draft a change edits the
+draft and Create saves it (an edited date wins over the planner's "days
+before"); on a saved event each change is saved at once (`PATCH
+/api/events/:id/tasks`, `cleanTaskEdit()` in `event-fields.ts`: only those
+three fields, each in its own shape, and only tasks of that event at the
+person's venues). Send to Monday reads `event_tasks`, so the next send offers
+changed dates and people as ticks on the items already on the board. **A
+created event could not be found again after a refresh**; Plan's sidebar now
+has an **Events** button listing events at the person's venues that ended in
+the last 60 days or are still to come, each opening its tasks with Send to
+Monday. A changed WORDING does not rename the Monday item: the board finds a
+sub-item by its saved short name, so the name stays and the change shows in
+Sauron.
+
 **Not built:** reading Done / Stuck back into the brief.
 
 ### The look: warm light, Inter, settled 13 Oct 2026

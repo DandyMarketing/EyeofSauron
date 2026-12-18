@@ -154,3 +154,52 @@ export function taskDue(start: string, end: string, tMinus: number): { offset: n
   const after = (Number.isNaN(e) ? s : e) - tMinus * day;
   return { offset: Math.round((after - s) / day), date: new Date(after).toISOString().slice(0, 10) };
 }
+
+/**
+ * A task date against the event's start, in signed days: -14 a fortnight
+ * before, 0 the first day, 3 the fourth (or three days after a one-day event).
+ * The same reading `event_tasks.t_minus_days` stores (`taskDue().offset`), so
+ * an edited date and a planned one sit in the same column the same way.
+ */
+export function offsetFromStart(start: string, due: string): number | null {
+  const s = Date.parse(`${start}T00:00:00Z`), d = Date.parse(`${due}T00:00:00Z`);
+  if (Number.isNaN(s) || Number.isNaN(d)) return null;
+  return Math.round((d - s) / 86_400_000);
+}
+
+export interface TaskEdit { id: string; description?: string; owner_name?: string | null; due_date?: string | null }
+
+/**
+ * One person's changes to a task, checked (Khai, 18 Dec 2026: "allow people
+ * after the brief is created to adjust the brief such as change assigned").
+ * Only the three fields people may change -- wording, who, when -- and each
+ * in its own shape: wording 1-2,000 characters, a name up to 200, a real
+ * calendar date. Anything else in the body is ignored, and a field in the
+ * wrong shape is refused by name rather than saved as something it is not.
+ */
+export function cleanTaskEdit(raw: unknown): { edit: TaskEdit | null; problems: string[] } {
+  const problems: string[] = [];
+  if (!raw || typeof raw !== 'object') return { edit: null, problems: ['not a task change'] };
+  const r = raw as Record<string, unknown>;
+  const id = typeof r.id === 'string' && /^[0-9a-f-]{36}$/i.test(r.id) ? r.id : null;
+  if (!id) return { edit: null, problems: ['the task id is missing'] };
+  const edit: TaskEdit = { id };
+  if (r.description !== undefined) {
+    const t = typeof r.description === 'string' ? r.description.trim() : '';
+    if (!t) problems.push('the task needs some words');
+    else if (t.length > 2000) problems.push('the task is over 2,000 characters');
+    else edit.description = t;
+  }
+  if (r.owner_name !== undefined) {
+    if (r.owner_name === null || r.owner_name === '') edit.owner_name = null;
+    else if (typeof r.owner_name !== 'string' || r.owner_name.trim().length > 200) problems.push('the name is not a name');
+    else edit.owner_name = r.owner_name.trim();
+  }
+  if (r.due_date !== undefined) {
+    if (r.due_date === null || r.due_date === '') edit.due_date = null;
+    else if (typeof r.due_date !== 'string' || !DATE.test(r.due_date) || Number.isNaN(Date.parse(`${r.due_date}T00:00:00Z`))
+      || new Date(`${r.due_date}T00:00:00Z`).toISOString().slice(0, 10) !== r.due_date) problems.push(`"${String(r.due_date).slice(0, 20)}" is not a date`);
+    else edit.due_date = r.due_date;
+  }
+  return { edit: problems.length ? null : edit, problems };
+}

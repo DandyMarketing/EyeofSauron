@@ -76,3 +76,22 @@ test('a task date: days before the start, or after the end when negative', () =>
   assert.deepEqual(taskDue('2026-12-31', '2026-12-31', -1), { offset: 1, date: '2027-01-01' });
   assert.deepEqual(taskDue('2026-12-31', '2026-12-31', NaN), { offset: null, date: null });
 });
+
+test('an edited date sits in t_minus_days the way a planned one does', async () => {
+  const { offsetFromStart } = await import('./event-fields.js');
+  // Planned a fortnight before a 31 Dec event: taskDue's offset is -14.
+  assert.equal(offsetFromStart('2026-12-31', taskDue('2026-12-31', '2026-12-31', 14).date!), taskDue('2026-12-31', '2026-12-31', 14).offset);
+  assert.equal(offsetFromStart('2026-12-31', '2027-01-07'), 7);
+  assert.equal(offsetFromStart('2026-12-31', 'next week'), null);
+});
+
+test('a task change keeps only wording, who and when, each in its own shape', async () => {
+  const { cleanTaskEdit } = await import('./event-fields.js');
+  const id = '7193165d-5af3-4eb4-9b11-3a222bbf0e81';
+  const ok = cleanTaskEdit({ id, owner_name: ' Corbin ', due_date: '2027-01-09', description: 'Book the DJ', status: 'done' });
+  assert.deepEqual(ok.edit, { id, owner_name: 'Corbin', due_date: '2027-01-09', description: 'Book the DJ' }, 'status is not editable here');
+  assert.deepEqual(cleanTaskEdit({ id, owner_name: '' }).edit, { id, owner_name: null }, 'clearing the owner is allowed');
+  assert.match(cleanTaskEdit({ id, due_date: '2027-02-30' }).problems[0]!, /not a date/, 'a date that does not exist');
+  assert.match(cleanTaskEdit({ id, description: '   ' }).problems[0]!, /needs some words/);
+  assert.equal(cleanTaskEdit({ id: 'x', owner_name: 'A' }).edit, null);
+});

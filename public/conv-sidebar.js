@@ -49,6 +49,11 @@
     width: 100%; background: var(--accent); color: var(--on-accent); border: none; border-radius: 8px;
     padding: 9px; font: inherit; font-size: 15px; font-weight: 600; cursor: pointer;
   }
+  /* An optional second button under "+ New" (Plan's Events, 18 Dec 2026). */
+  #conv-sidebar .cs-extra {
+    width: 100%; margin-top: 6px; background: var(--surface); color: var(--text); border: 1px solid var(--border);
+    border-radius: 8px; padding: 8px; font: inherit; font-size: 15px; cursor: pointer;
+  }
   #conv-sidebar .cs-list { flex: 1; overflow-y: auto; min-height: 0; margin: 0 -4px; }
   #conv-sidebar .cs-item { display: flex; align-items: center; gap: 2px; border-radius: 8px; margin-bottom: 2px; }
   #conv-sidebar .cs-item:hover, #conv-sidebar .cs-item.current { background: var(--bg); }
@@ -78,7 +83,7 @@
   /* Minimised on a laptop: a strip with expand and new, nothing else. */
   #conv-sidebar.collapsed { width: 48px; padding: 12px 7px; align-items: center; }
   #conv-sidebar.collapsed .cs-heading, #conv-sidebar.collapsed .cs-list,
-  #conv-sidebar.collapsed .cs-note, #conv-sidebar.collapsed .cs-new { display: none; }
+  #conv-sidebar.collapsed .cs-note, #conv-sidebar.collapsed .cs-new, #conv-sidebar.collapsed .cs-extra { display: none; }
   #conv-sidebar.collapsed .cs-top { flex-direction: column; }
   #conv-sidebar .cs-plus { display: none; }
   #conv-sidebar.collapsed .cs-plus { display: block; }
@@ -97,7 +102,7 @@
       z-index: 60; box-shadow: 8px 0 30px rgba(46,42,37,0.15);
     }
     #conv-sidebar.collapsed .cs-heading, #conv-sidebar.collapsed .cs-list,
-    #conv-sidebar.collapsed .cs-note, #conv-sidebar.collapsed .cs-new { display: revert; }
+    #conv-sidebar.collapsed .cs-note, #conv-sidebar.collapsed .cs-new, #conv-sidebar.collapsed .cs-extra { display: revert; }
     #conv-sidebar.collapsed .cs-list { display: block; }
     #conv-sidebar.collapsed .cs-top { flex-direction: row; }
     #conv-sidebar .cs-plus, #conv-sidebar.collapsed .cs-plus { display: none; }
@@ -168,6 +173,7 @@
         '<button class="cs-icon cs-plus" type="button" title="New ' + esc(opts.noun) + '">+</button>' +
       '</div>' +
       '<button class="cs-new" type="button">+ New ' + esc(opts.noun) + '</button>' +
+      (opts.extra ? '<button class="cs-extra" type="button">' + esc(opts.extra.label) + '</button>' : '') +
       '<div class="cs-list"><div class="cs-empty">Loading&hellip;</div></div>' +
       '<div class="cs-note">Kept for a year. Only you can read these.</div>';
 
@@ -225,6 +231,7 @@
     document.addEventListener('keydown', e => { if (e.key === 'Escape') openPhone(false); });
     const startNew = () => { openPhone(false); opts.onNew(); };
     aside.querySelector('.cs-new').addEventListener('click', startNew);
+    aside.querySelector('.cs-extra')?.addEventListener('click', () => { openPhone(false); opts.extra.onClick(); });
     aside.querySelector('.cs-plus').addEventListener('click', startNew);
 
     let seq = 0;

@@ -51,7 +51,7 @@ import { kvBriefTool, cleanKvBrief, kvBriefMarkdown } from './lib/kv-brief.js';
 import { buildDashboardWorkbook } from './lib/dashboard-export.js';
 import { buildAnswerWorkbook, exportFileName, invalidExport } from './lib/answer-export.js';
 import { venueRates } from './lib/event-rates.js';
-import { cleanEventNumbers, cleanDraft, taskDue } from './lib/event-fields.js';
+import { cleanEventNumbers, cleanDraft, taskDue, offsetFromStart, cleanTaskEdit, type TaskEdit } from './lib/event-fields.js';
 import { draftStage } from './lib/draft-stages.js';
 import { groupTitle, buildItems, EXTRA_PARENTS, titleTool, titlePrompt, TITLE_SYSTEM, readTitles, readWorkstreams, workstreamOf, workstreams, briefItems, sanitiseItems, sanitiseUpdates, planChanges, alreadyPosted, attachTargets, kvTarget, pnlUpdateHtml, type PlannerTask } from './lib/monday-plan.js';
 import { listPlanningBoards, readBoardForPlan, readPeople, readInactiveNames, createGroupWithItems, updateItems, itemUpdateTexts, postUpdateWithFile } from './lib/monday-client.js';
@@ -1492,7 +1492,13 @@ app.post('/api/events', async (c) => {
   if (tasks.length > 0) {
     const { error: taskError } = await supabaseAdmin.from('event_tasks').insert(
       tasks.map((t: any) => {
-        const due = taskDue(d.start_date, d.end_date ?? d.start_date, Number(t.t_minus_days));
+        // A date the person set on the draft wins over the planner's "days
+        // before" (18 Dec 2026, editing before Create); the same check as an
+        // edit made after it.
+        const picked = typeof t.due_date === 'string' ? cleanTaskEdit({ id: created.id, due_date: t.due_date }).edit?.due_date : null;
+        const due = picked
+          ? { offset: offsetFromStart(d.start_date, picked), date: picked }
+          : taskDue(d.start_date, d.end_date ?? d.start_date, Number(t.t_minus_days));
         return {
           event_id: created.id,
           kind: ['content', 'outreach', 'ops', 'other'].includes(t.kind) ? t.kind : 'other',
@@ -1579,6 +1585,122 @@ app.post('/api/events', async (c) => {
     tasks: tasks.length,
     city_events_added: calendarAdded || undefined,
   });
+});
+
+// --- Change an event after it is created (Khai, 18 Dec 2026) ---
+//
+// "Allow people after the brief is created to adjust the brief such as change
+// assigned." Decided with Khai: before AND after Create; wording, who and
+// when; the person chosen from Monday's own people, so a send never meets a
+// name it cannot match. The changes go into event_tasks, which is what Send to
+// Monday reads -- so the next send offers them as ticks on the items already
+// on the board (planChanges), the same as any other change.
+
+/** Monday's people, for choosing who a task is assigned to. Cached 10 minutes. */
+let mondayPeopleCache: { at: number; names: string[] } | null = null;
+app.get('/api/monday/people', async (c) => {
+  const user = await requireAuth(c);
+  if (!user) return c.json({ error: 'Not authenticated. Please log in.' }, 401);
+  if (mondayPeopleCache && Date.now() - mondayPeopleCache.at < 10 * 60_000) return c.json({ people: mondayPeopleCache.names });
+  try {
+    const { users } = await readPeople();
+    const names = [...new Set(users.map(u => u.name.trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    mondayPeopleCache = { at: Date.now(), names };
+    return c.json({ people: names });
+  } catch (e: any) {
+    console.warn(`[monday/people] could not list Monday's people: ${e?.message ?? e}`);
+    return c.json({ people: [], error: 'Could not read Monday\'s people just now.' });
+  }
+});
+
+/** The events this person can see, recent and coming, newest first. */
+app.get('/api/events/recent', async (c) => {
+  const user = await requireAuth(c);
+  if (!user) return c.json({ error: 'Not authenticated. Please log in.' }, 401);
+  const scoped = await venuesInScope(user);
+  if (!scoped.length) return c.json({ events: [] });
+  // Ended within the last 60 days or still to come: what is still worth changing.
+  const since = new Date(Date.now() - 60 * 86_400_000).toISOString().slice(0, 10);
+  const evs = await selectAll(() => supabaseAdmin.from('events')
+    .select('id, name, start_date, end_date, created_at')
+    .or(`end_date.gte.${since},start_date.gte.${since}`));
+  if (evs.error) return c.json({ error: evs.error.message }, 500);
+  const ids = ((evs.data ?? []) as any[]).map(e => e.id);
+  if (!ids.length) return c.json({ events: [] });
+  // row-cap: the venue links of the recent events only -- a few per event, and
+  // the group runs a handful of events a month.
+  const { data: links, error: linkError } = await supabaseAdmin.from('event_venues')
+    .select('event_id, venue_id').in('event_id', ids.slice(0, 300));
+  if (linkError) return c.json({ error: linkError.message }, 500);
+  const byEvent = new Map<string, string[]>();
+  for (const l of (links ?? []) as any[]) {
+    const name = scoped.find(v => v.id === l.venue_id)?.name;
+    if (name) byEvent.set(l.event_id, [...(byEvent.get(l.event_id) ?? []), name]);
+  }
+  // Only events at one of this person's venues; newest first.
+  const mine = ((evs.data ?? []) as any[]).filter(e => byEvent.has(e.id))
+    .sort((a, b) => String(b.start_date ?? '').localeCompare(String(a.start_date ?? '')));
+  return c.json({ events: mine.map(e => ({ ...e, venues: byEvent.get(e.id) ?? [] })) });
+});
+
+/** One event to change: its fields, files and tasks, for this person's venues only. */
+app.get('/api/events/:id', async (c) => {
+  const user = await requireAuth(c);
+  if (!user) return c.json({ error: 'Not authenticated. Please log in.' }, 401);
+  const issued = await issuedEvent(user, c.req.param('id')).catch(() => null);
+  if (!issued) return c.json({ error: 'That event was not found, or none of its venues are yours.' }, 404);
+  // The brief, P&L and KV brief (056, 071), each read without the next if its
+  // migration is missing, so the panel still opens.
+  let files: any = null;
+  for (const cols of ['brief, pnl, kv_brief', 'brief, pnl', 'brief']) {
+    // row-cap: one event by id.
+    const r = await supabaseAdmin.from('events').select(cols).eq('id', issued.ev.id).maybeSingle();
+    if (!r.error) { files = r.data; break; }
+  }
+  // row-cap: the tasks of one event, read for their stored day offset.
+  const extra = await supabaseAdmin.from('event_tasks').select('id, t_minus_days').eq('event_id', issued.ev.id);
+  const offset = new Map(((extra.data ?? []) as any[]).map(t => [t.id, t.t_minus_days]));
+  return c.json({
+    event: { ...issued.ev, brief: files?.brief ?? null, pnl: files?.pnl ?? null, kv_brief: files?.kv_brief ?? null },
+    venue_list: issued.venues.map((v: any) => ({ slug: v.slug, name: v.name })),
+    tasks: issued.tasks.map((t: any) => ({ ...t, t_minus_days: offset.get(t.id) ?? null })),
+  });
+});
+
+/** Change tasks: wording, who and when. Every task must belong to this event. */
+app.patch('/api/events/:id/tasks', async (c) => {
+  const user = await requireAuth(c);
+  if (!user) return c.json({ error: 'Not authenticated. Please log in.' }, 401);
+  const gated = requireTerms(c, user);
+  if (gated) return gated;
+  const issued = await issuedEvent(user, c.req.param('id')).catch(() => null);
+  if (!issued) return c.json({ error: 'That event was not found, or none of its venues are yours.' }, 404);
+  const body = await c.req.json<{ tasks?: unknown[] }>().catch(() => ({} as { tasks?: unknown[] }));
+  const raw = Array.isArray(body.tasks) ? body.tasks.slice(0, 200) : [];
+  const ours = new Set(issued.tasks.map((t: any) => t.id));
+  const edits: TaskEdit[] = [];
+  const problems: string[] = [];
+  for (const r of raw) {
+    const { edit, problems: p } = cleanTaskEdit(r);
+    if (!edit) { problems.push(...p); continue; }
+    if (!ours.has(edit.id)) { problems.push('a task that is not in this event'); continue; }
+    edits.push(edit);
+  }
+  if (problems.length) return c.json({ error: `Not saved: ${[...new Set(problems)].join('; ')}.` }, 400);
+  for (const e of edits) {
+    const row: Record<string, unknown> = {};
+    if (e.description !== undefined) row.description = e.description;
+    if (e.owner_name !== undefined) row.owner_name = e.owner_name;
+    if (e.due_date !== undefined) {
+      row.due_date = e.due_date;
+      row.t_minus_days = e.due_date ? offsetFromStart(issued.ev.start_date, e.due_date) : null;
+    }
+    if (!Object.keys(row).length) continue;
+    const { error } = await supabaseAdmin.from('event_tasks').update(row).eq('id', e.id).eq('event_id', issued.ev.id);
+    if (error) return c.json({ error: `Not saved: ${error.message}` }, 500);
+  }
+  console.log(`[events] ${user.email ?? user.id} changed ${edits.length} task(s) on "${issued.ev.name}" (${issued.ev.id})`);
+  return c.json({ saved: edits.length });
 });
 
 // --- Send an issued brief to monday.com ---

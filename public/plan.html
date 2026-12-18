@@ -28,6 +28,7 @@
 <link rel="modulepreload" href="/attachments.js">
 <link rel="modulepreload" href="/suggest.js">
 <link rel="modulepreload" href="/queue.js">
+<link rel="modulepreload" href="/task-edit.js">
 <link rel="modulepreload" href="/answer-excel.js">
 <script>
 /* Light or dark, decided before anything draws so there is no flash: this
@@ -206,6 +207,11 @@
   .draft .draft-notes .note { margin: 4px 0 0; }
   .draft .space-card { border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; margin-bottom: 8px; font-size: 14px; }
   .draft .space-card .note { margin: 0; display: inline; }
+  .ev-list { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+  .ev-row { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; width: 100%;
+    padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface);
+    color: var(--text); font: inherit; cursor: pointer; }
+  .ev-row:hover { border-color: var(--accent); }
   .kv-brief { margin: 12px 0; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
   .kv-brief summary { cursor: pointer; padding: 10px 12px; font-weight: 600; }
   .kv-brief .kv-body { padding: 0 12px 10px; overflow-x: auto; }
@@ -613,6 +619,8 @@ let sidebar = null;
     onOpen: openPlan,
     onNew: startNewPlan,
     onDeletedCurrent: startNewPlan,
+    // Created events, to change their tasks (Khai, 18 Dec 2026).
+    extra: { label: 'Events', onClick: listEvents },
   });
   sidebar.refresh();
 
@@ -858,14 +866,10 @@ function renderDraft(d) {
   const dl = rows.map(([k, v]) => '<dt>' + escapeHtml(k) + '</dt><dd>' + escapeHtml(String(v)) + '</dd>').join('');
 
   const tasks = (d.tasks || []).slice().sort((a, b) => (b.t_minus_days ?? 0) - (a.t_minus_days ?? 0));
+  // Editable (Khai, 18 Dec 2026): wording, who and when, filled in below by
+  // /task-edit.js once the draft is on the page.
   const taskTable = tasks.length
-    ? '<table><thead><tr><th>When</th><th>What</th><th>Channel</th><th>Owner</th></tr></thead><tbody>' +
-      tasks.map(t =>
-        '<tr><td>' + (t.t_minus_days === 0 ? 'On the day' : t.t_minus_days < 0 ? Math.abs(t.t_minus_days) + ' day' + (t.t_minus_days === -1 ? '' : 's') + ' after' : 'T−' + t.t_minus_days) + '</td>' +
-        '<td>' + escapeHtml(t.description || '') + '</td>' +
-        '<td>' + escapeHtml(t.channel || '') + '</td>' +
-        '<td>' + escapeHtml(t.owner_name || '') + '</td></tr>').join('') +
-      '</tbody></table>'
+    ? '<h3 class="draft-sub">Tasks</h3><div class="note">Change the wording, who it is assigned to or the date before you create the event.</div><div class="draft-tasks"></div>'
     : '<div class="missing">No schedule in this draft. A post without a date is an intention, not a plan — go back and settle the content and outreach dates.</div>';
 
   // Spaces that are not ours -- a rented rooftop, a partner's room -- shown as
@@ -919,6 +923,10 @@ function renderDraft(d) {
 
   thread.appendChild(el);
   window.scrollTo(0, document.body.scrollHeight);
+  const taskBox = el.querySelector('.draft-tasks');
+  if (taskBox) import('/task-edit.js').then(m => m.renderTaskEditor({
+    container: taskBox, tasks, start: d.start_date, end: d.end_date || d.start_date, token,
+  })).catch(e => console.warn('[task-edit] could not load:', e));
 
   el.querySelector('[data-act="discard"]').addEventListener('click', () => el.remove());
   /**
@@ -990,6 +998,13 @@ function renderDraft(d) {
        * I have to press it again"). Only an issued brief goes to Monday: the
        * event is recorded first, so a draft can never put tasks in inboxes.
        */
+      // From here the tasks are the SAVED event's: a change is saved at once,
+      // and Send to Monday reads it (Khai, 18 Dec 2026).
+      if (out.id && taskBox) {
+        const note = taskBox.previousElementSibling;
+        if (note && note.classList.contains('note')) note.textContent = 'Saved with the event. A change here is saved as you make it, and goes to Monday when you send.';
+        loadSavedTasks(out.id, taskBox).catch(() => {});
+      }
       if (out.id) {
         const next = document.createElement('div');
         next.className = 'next-step';
@@ -1007,6 +1022,82 @@ function renderDraft(d) {
       btn.disabled = false; btn.textContent = 'Create this event';
     }
   });
+}
+
+/** A saved event's tasks into an editor that saves each change at once. */
+async function loadSavedTasks(eventId, box) {
+  const res = await fetch('/api/events/' + encodeURIComponent(eventId), { headers: { Authorization: 'Bearer ' + token } });
+  const out = await res.json();
+  if (!res.ok) { box.innerHTML = '<div class="err">' + escapeHtml(out.error || 'Could not load the event.') + '</div>'; return null; }
+  // In date order, as the draft showed them; undated last.
+  out.tasks.sort((a, b) => String(a.due_date || '9999').localeCompare(String(b.due_date || '9999')));
+  const m = await import('/task-edit.js');
+  await m.renderTaskEditor({
+    container: box, tasks: out.tasks, start: out.event.start_date, end: out.event.end_date || out.event.start_date, token,
+    save: async (t, change) => {
+      try {
+        const r = await fetch('/api/events/' + encodeURIComponent(eventId) + '/tasks', {
+          method: 'PATCH', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+          body: JSON.stringify({ tasks: [{ id: t.id, ...change }] }),
+        });
+        if (r.ok) return null;
+        return (await r.json().catch(() => ({}))).error || 'Not saved.';
+      } catch (e) { return 'Not saved: ' + (e.message || e); }
+    },
+  });
+  return out;
+}
+
+/**
+ * A created event, reopened to change it (Khai, 18 Dec 2026: "before and after
+ * Create"). Its tasks save as they are changed; Send to Monday puts the
+ * changes on the board as ticks on the items already there.
+ */
+async function openEvent(eventId) {
+  startNewPlan();
+  thread.innerHTML = '';
+  const el = document.createElement('div');
+  el.className = 'draft';
+  el.innerHTML = '<div class="thinking">' + (window.eyeBusy ? window.eyeBusy(24) : '') + ' Opening the event…</div>';
+  thread.appendChild(el);
+  const box = document.createElement('div');
+  const out = await loadSavedTasks(eventId, box);
+  if (!out) { el.innerHTML = ''; el.appendChild(box); return; }
+  const ev = out.event;
+  el.innerHTML =
+    '<h2>' + escapeHtml(ev.name || 'Event') + '</h2>' +
+    '<div class="note">' + escapeHtml([ev.start_date === ev.end_date || !ev.end_date ? ev.start_date : ev.start_date + ' → ' + ev.end_date,
+      out.venue_list.map(v => v.name).join(', ')].filter(Boolean).join(' · ')) + '</div>' +
+    '<h3 class="draft-sub">Tasks</h3><div class="note">A change here is saved as you make it. Send to Monday again to put it on the board.</div>';
+  el.appendChild(box);
+  if (!out.tasks.length) box.innerHTML = '<div class="note">This event has no tasks.</div>';
+  const next = document.createElement('div');
+  next.className = 'next-step';
+  next.innerHTML = '<div class="ns-title">Send the changes to Monday</div>' +
+    '<div class="note">Opens the preview first: changed dates and people show as ticks on the items already on the board.</div>' +
+    '<button data-act="monday">Send to Monday →</button>';
+  el.appendChild(next);
+  next.querySelector('[data-act="monday"]').addEventListener('click', () => openMonday(eventId, out.venue_list,
+    { name: ev.name, brief: ev.brief, pnl: ev.pnl, kv_brief: ev.kv_brief, start_date: ev.start_date, end_date: ev.end_date }));
+}
+
+/** The events this person can change: recent and coming, from the sidebar's Events button. */
+async function listEvents() {
+  startNewPlan();
+  thread.innerHTML = '<div class="draft"><h2>Events</h2><div class="ev-list"><div class="thinking">' + (window.eyeBusy ? window.eyeBusy(24) : '') + ' Loading…</div></div></div>';
+  const list = thread.querySelector('.ev-list');
+  try {
+    const res = await fetch('/api/events/recent', { headers: { Authorization: 'Bearer ' + token } });
+    const out = await res.json();
+    if (!res.ok) throw new Error(out.error || 'Could not list events.');
+    if (!out.events.length) { list.innerHTML = '<div class="note">No events at your venues from the last 60 days or still to come. Events appear here once a plan is created.</div>'; return; }
+    list.innerHTML = '<div class="note">Events at your venues that ended in the last 60 days or are still to come. Open one to change its tasks.</div>' +
+      out.events.map(e => '<button type="button" class="ev-row" data-id="' + escapeHtml(e.id) + '"><strong>' + escapeHtml(e.name) + '</strong>' +
+        '<span class="note">' + escapeHtml([e.start_date === e.end_date || !e.end_date ? e.start_date : e.start_date + ' → ' + e.end_date, (e.venues || []).join(', ')].filter(Boolean).join(' · ')) + '</span></button>').join('');
+    list.querySelectorAll('.ev-row').forEach(b => b.addEventListener('click', () => openEvent(b.dataset.id)));
+  } catch (e) {
+    list.innerHTML = '<div class="err">' + escapeHtml(String(e.message || e)) + '</div>';
+  }
 }
 
 /**
