@@ -408,6 +408,16 @@ let myVenues = [];
   const { data: { session } } = await supabase.auth.getSession();
   if (!session) { window.location.href = '/login.html'; return; }
   token = session.access_token;
+  /**
+   * The sign-in pass lasts an hour and the library renews it on its own; keep
+   * the RENEWED one (19 Dec 2026, Khai: "Not authenticated" an hour into a
+   * plan, the report refused too). This page read the pass once at load and
+   * kept sending it after it expired, where Query already listened for this.
+   */
+  supabase.auth.onAuthStateChange((event, s) => {
+    if (s?.access_token) token = s.access_token;
+    else if (event === 'SIGNED_OUT') window.location.href = '/login.html';
+  });
   // Opening the brief clears the menu badge, on every device.
   import('/brief-badge.js').then(m => m.markBriefSeen(token));
 

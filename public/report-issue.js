@@ -142,7 +142,7 @@ export function openReport(ctx) {
     try {
       const res = await fetch('/api/report', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + ctx.token },
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (typeof ctx.token === 'function' ? ctx.token() : ctx.token) },
         body: JSON.stringify({
           kind: sheet.querySelector('input[name=ri-kind]:checked')?.value || 'other',
           page: ctx.page,
@@ -175,12 +175,13 @@ export function openReport(ctx) {
  * back in the box for them to send; either button stops the notice showing,
  * on every device. Nothing here can break the page: a failed fetch shows
  * nothing.
- * @param {{ token: string, page: 'chat'|'plan', input: string, before: string }} ctx
+ * @param {{ token: string|(() => string), page: 'chat'|'plan', input: string, before: string }} ctx
+ *   token may be a function, so a notice dismissed an hour later sends the renewed sign-in pass.
  */
 export async function showReportUpdates(ctx) {
   let updates = [];
   try {
-    const res = await fetch('/api/my-reports/updates', { headers: { Authorization: 'Bearer ' + ctx.token } });
+    const res = await fetch('/api/my-reports/updates', { headers: { Authorization: 'Bearer ' + (typeof ctx.token === 'function' ? ctx.token() : ctx.token) } });
     if (!res.ok) return;
     updates = (await res.json()).updates || [];
   } catch { return; }
@@ -209,7 +210,7 @@ export async function showReportUpdates(ctx) {
       '</div>';
     const seen = () => {
       box.remove();
-      fetch('/api/my-reports/' + u.id + '/seen', { method: 'POST', headers: { Authorization: 'Bearer ' + ctx.token } }).catch(() => {});
+      fetch('/api/my-reports/' + u.id + '/seen', { method: 'POST', headers: { Authorization: 'Bearer ' + (typeof ctx.token === 'function' ? ctx.token() : ctx.token) } }).catch(() => {});
     };
     box.querySelector('.ri-dismiss').addEventListener('click', seen);
     box.querySelector('.ri-retry')?.addEventListener('click', () => {

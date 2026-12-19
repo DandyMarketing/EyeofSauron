@@ -1728,6 +1728,24 @@ a `monday` row now makes it `both` (`sourceAfterRevel()`).
 opening pages. Before changing an address, list everything that SENDS to it --
 webhooks, schedulers, OAuth callbacks -- and change those first.
 
+### 6.5 An hour into a plan, every request said "Not authenticated"
+**Symptom.** 19 Dec 2026, Khai, deep in a plan: the planner answered "Not
+authenticated. Please log in.", and the Report an issue box refused with the
+same words, so the fault could not even be reported. Starting again worked --
+for another hour.
+**Root cause.** The sign-in pass (Supabase access token) lasts an hour and the
+auth library renews it by itself. Query listened for the renewal
+(`onAuthStateChange`); Plan, the Dashboard, Weekly Recommends, Settings and
+Daily each read the pass ONCE at page load into a `token` variable and kept
+sending it after it expired. Plan showed it first because a planning session
+is the one thing that routinely outlasts an hour.
+**Fix.** All five pages keep the renewed pass, and a sign-out sends them to the
+login page. Modules that took the pass at load (the report notices) now take a
+function and read it when they use it.
+**Recurs?** **Every page that holds a token.** Any new page copied from one of
+these would have inherited it. A page must listen for the renewal, and a
+module must be handed `() => token`, never `token`.
+
 ---
 
 ## What must exist before customer #2
